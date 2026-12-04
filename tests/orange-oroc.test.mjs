@@ -9,7 +9,7 @@ const moduleUrl = code => 'data:text/javascript;base64,' + Buffer.from(stripType
 const valuesUrl = moduleUrl(await source('app/estimate-values.ts'));
 const reportUrl = moduleUrl((await source('app/technician-report.ts')).replace('"./estimate-values"', JSON.stringify(valuesUrl)));
 const catalogUrl = moduleUrl(await source('app/orange-services.ts'));
-const { orangeServicePackages } = await import(catalogUrl);
+const { orangeServicePackages, orangeTariff, orangeTariffs, normalizeOrangeExtras, orangeTicketTotal } = await import(catalogUrl);
 const { validateOrangeTicket } = await import(moduleUrl((await source('app/orange-oroc-data.ts')).replace('"./orange-services"', JSON.stringify(catalogUrl)).replace('"./technician-report"', JSON.stringify(reportUrl))));
 
 test('QAF packages preserve all seven main codes and do not import the example quantities or specific works', () => {
@@ -46,8 +46,9 @@ test('Orange/OROC API enforces assignee-scoped reads and coordination-only assig
   db.exec(await source('drizzle/0010_orange_oroc_tickets.sql'));
   db.exec(await source('drizzle/0011_orange_ticket_technician.sql'));
   db.exec("CREATE TABLE app_users(username TEXT PRIMARY KEY, name TEXT, role TEXT, active INTEGER); INSERT INTO app_users VALUES ('tech','Technician One','Tehnician',1),('othertech','Technician Two','Tehnician',1),('inactive','Inactive','Tehnician',0),('admin','Admin','Admin',1);");
+  db.exec("ALTER TABLE app_users ADD COLUMN id TEXT; UPDATE app_users SET id=username; CREATE TABLE app_orange_ticket_extras(ticket_id TEXT PRIMARY KEY, content_json TEXT NOT NULL);");
   let session = null;
-  const adapter = { prepare(sql) { let args = []; return {
+  const adapter = { async batch(statements) { db.exec("BEGIN"); try { const result = []; for (const statement of statements) result.push(await statement.run()); db.exec("COMMIT"); return result; } catch (error) { db.exec("ROLLBACK"); throw error; } }, prepare(sql) { let args = []; return {
     bind(...values) { args=values; return this; },
     async first() { return db.prepare(sql).get(...args) ?? null; },
     async all() { return { results: db.prepare(sql).all(...args) }; },
@@ -55,9 +56,10 @@ test('Orange/OROC API enforces assignee-scoped reads and coordination-only assig
   }; } };
   globalThis.__orangeApi = { getRawDb: () => adapter, currentSession: async () => session,
     sameOrigin: request => request.headers.get('Origin') === 'https://example.test',
+    normalizeOrangeExtras, userRoleSql: role => `role='${role}'`,
     isManagementRole: account => ['Admin','Manager','Coordonator'].includes(account.role), validateOrangeTicket };
   const code = (await source('app/api/orange-oroc/route.ts')).replace(/^import .*;$/gm, '');
-  const api = await import(moduleUrl('const {getRawDb,currentSession,sameOrigin,isManagementRole,validateOrangeTicket}=globalThis.__orangeApi;\n'+code));
+  const api = await import(moduleUrl('const {getRawDb,currentSession,sameOrigin,isManagementRole,validateOrangeTicket,normalizeOrangeExtras,userRoleSql}=globalThis.__orangeApi;\n'+code));
   const input = { ticketNumber: 'fitt00123', workDate: '2026-11-09', servicePackageCode: 'CR4 FOA', technicianUsername: 'tech' };
   const request = (body=input, method='POST', origin='https://example.test') => new Request('https://example.test/api/orange-oroc', { method, headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const get = () => api.GET(new Request('https://example.test/api/orange-oroc'));
@@ -117,4 +119,16 @@ test('Orange/OROC API enforces assignee-scoped reads and coordination-only assig
     session.account.passwordResetRequired=true;
     assert.equal((await get()).status,401); assert.equal((await api.POST(request())).status,401);
   } finally { delete globalThis.__orangeApi; db.close(); }
+});
+
+
+test('Orange prices and supplementary quantities use all 22 EUR source tariffs', () => {
+  assert.equal(orangeTariffs.length, 22);
+  assert.deepEqual(['SP1 FO','SP2 FOA','SP3 FOA','SP4 FOA','SP5 FOU','SP6 FOU','SP7 FOU'].map(code => orangeTariff(code).unitPrice), [277,333,351,389,712,779,902]);
+  assert.equal(orangeTariff('CR4 FOA').unitPrice, 389);
+  assert.equal(orangeTariff('CR6 FOU').unitPrice, 779);
+  assert.equal(orangeTariff('CR7 FOU').unitPrice, 902);
+  assert.equal(orangeTicketTotal('SP2 FOA', [{ code: 'ORANGE-10', quantity: 2 }]), 421);
+  assert.deepEqual(normalizeOrangeExtras([{ code: 'ORANGE-10', quantity: 2, unitPrice: 1 }]), [{ code: 'ORANGE-10', quantity: 2 }]);
+  for (const rows of [[{ code: 'SP1 FO', quantity: 1 }], [{ code: 'ORANGE-10', quantity: -1 }], [{ code: 'ORANGE-10', quantity: 1 }, { code: 'ORANGE-10', quantity: 1 }]]) assert.equal(normalizeOrangeExtras(rows), null);
 });

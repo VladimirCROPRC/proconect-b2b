@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 const source = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 const moduleUrl = code => 'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(code, { mode: 'transform', disableExperimentalWarning: true })).toString('base64');
+const orangeUrl = moduleUrl(await source('app/orange-services.ts'));
+const { orangeTariff, orangeTicketTotal } = await import(orangeUrl);
 const valuesUrl = moduleUrl(await source('app/estimate-values.ts'));
 const reportUrl = moduleUrl((await source('app/technician-report.ts')).replace('"./estimate-values"', JSON.stringify(valuesUrl)));
 const reports = await import(reportUrl);
@@ -115,13 +117,13 @@ test('report API enforces access and includes all statuses and filters by userna
   }
   for (const [id,user,type,at] of [["start","a","image/jpeg",start-1000],["late","admin","image/jpeg",end+1],["late","a","application/pdf",end+1],["undated","admin","image/jpeg",start]]) db.prepare("INSERT INTO project_files VALUES (?,?,?,?,?)").run(id,user,type,at,at);
   db.prepare('INSERT INTO project_estimates VALUES (?,?)').run('start',JSON.stringify([{id:'patch',quantity:3,unitPrice:3.5823}]));
-  db.exec('CREATE TABLE orange_oroc_tickets(id TEXT,ticket_number TEXT,service_package_code TEXT,technician_username TEXT,technician_name TEXT,created_at INTEGER,work_date TEXT);');
+  db.exec('CREATE TABLE app_orange_ticket_extras(ticket_id TEXT PRIMARY KEY, content_json TEXT); CREATE TABLE orange_oroc_tickets(id TEXT,ticket_number TEXT,service_package_code TEXT,technician_username TEXT,technician_name TEXT,created_at INTEGER,work_date TEXT);');
   for (const [id,user,at] of [['FITT1','a',start+1],['FITT2','b',start],['FITT3','a',end],['FITT4',null,start],['FITT5','retired',start]]) db.prepare('INSERT INTO orange_oroc_tickets VALUES (?,?,?,?,?,?,?)').run(id,id,id==='FITT1'?'SP2 FOA':'SP1 FO',user,'Historical',end+5000,id==='FITT3'?'2026-11-10':'2026-11-09');
   let session = null;
-  globalThis.__techReports = { ...reports, currentSession: async () => session, isManagementRole: account => ['Admin','Manager','Coordonator'].includes(account.role),
+  globalThis.__techReports = { orangeTariff, orangeTicketTotal, userRoleSql: role => `role='${role}'`, ...reports, currentSession: async () => session, isManagementRole: account => ['Admin','Manager','Coordonator'].includes(account.role),
     getRawDb: () => ({ prepare(sql) { let args=[]; return { bind(...values) { args=values; return this; }, async all() { return { results: db.prepare(sql).all(...args) }; } }; } }) };
   const code = (await source('app/api/technician-reports/route.ts')).replace(/^import .*;$/gm,'');
-  const api = await import(moduleUrl('const {getRawDb,isManagementRole,currentSession,dayStart,reportRange,savedEstimateTotal}=globalThis.__techReports;\n'+code));
+  const api = await import(moduleUrl('const {getRawDb,isManagementRole,currentSession,dayStart,reportRange,savedEstimateTotal,orangeTariff,orangeTicketTotal,userRoleSql}=globalThis.__techReports;\n'+code));
   const request = query => new Request('https://example.test/api/technician-reports'+(query ? '?'+query : ''));
   try {
     assert.equal((await api.GET(request())).status,401);
@@ -137,11 +139,11 @@ test('report API enforces access and includes all statuses and filters by userna
     const ticket=report.works.find(work=>work.source==='orange-oroc');
     assert.equal(ticket.id,'FITT1'); assert.equal(ticket.servicePackage,'SP2 FOA');
     assert.equal(ticket.workDate,'2026-11-09'); assert.equal(ticket.createdAt,end+5000);
-    assert.equal(ticket.total,300); assert.equal(ticket.estimateStatus,'tarif pachet');
+    assert.equal(ticket.total,333); assert.equal(ticket.estimateStatus,'tarif pachet');
     const orangeRow=models.technicianReportSheet(report).rows.find(row=>row[0]==='FITT1');
     assert.deepEqual(orangeRow[4],{date:'2026-11-09'});
-    assert.equal(orangeRow[5],300); assert.equal(orangeRow[6],'Tarif pachet'); assert.equal(orangeRow[8],'SP2 FOA');
-    assert.equal(report.total,310.75); assert.equal(report.missingEstimates,3);
+    assert.equal(orangeRow[5],333); assert.equal(orangeRow[6],'Tarif pachet'); assert.equal(orangeRow[8],'SP2 FOA');
+    assert.equal(report.total,343.75); assert.equal(report.missingEstimates,3);
     assert.equal(report.works[1].total,null); assert.equal(report.works[1].estimateStatus,'lipsă');
     assert.equal(report.undated[0].id,'undated');
     assert.equal(report.works.find(work=>work.id==='open').createdAt,start);
@@ -153,7 +155,7 @@ test('report API enforces access and includes all statuses and filters by userna
     const refreshed=await (await api.GET(request('technician=a&from=2026-11-09&to=2026-11-09'))).json();
     assert.deepEqual(refreshed.report.works.map(work=>work.id),['FITT1','open','planned','start','late']);
     const historical=await (await api.GET(request('technician=retired&from=2026-11-09&to=2026-11-09'))).json();
-    assert.equal(historical.report.works[0].total,null); assert.equal(historical.report.total,0);
+    assert.equal(historical.report.works[0].total,277); assert.equal(historical.report.total,277);
     session.account.passwordResetRequired=true; assert.equal((await api.GET(request())).status,401);
   } finally { delete globalThis.__techReports; db.close(); }
 });

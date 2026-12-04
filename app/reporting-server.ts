@@ -51,13 +51,23 @@ async function reportingData() {
         price: row.unitPrice, quantity: row.quantity });
     }
   }
-  const { orangeServicePackages } = await import("./orange-services");
+  const { orangeServicePackages, orangeTariff } = await import("./orange-services");
   for (const ticket of tickets.results ?? []) {
     if (!usernames.has(ticket.technician_username)) continue;
     const item = orangeServicePackages.find(item => item.code === ticket.service_package_code);
     entries.push({ username: ticket.technician_username, source: "Orange/OROC", workId: ticket.ticket_number,
-      date: ticket.work_date, code: ticket.service_package_code, name: item?.label ?? ticket.service_package_code,
-      unit: item?.unit ?? "intervention", price: ticket.service_package_code === "SP2 FOA" ? 300 : null, quantity: 1 });
+      date: ticket.work_date, code: orangeTariff(ticket.service_package_code)?.code ?? ticket.service_package_code, name: item?.label ?? ticket.service_package_code,
+      unit: item?.unit ?? "intervention", price: orangeTariff(ticket.service_package_code)?.unitPrice ?? null, quantity: 1 });
+  }
+  const extras = await db.prepare(`SELECT t.ticket_number,t.work_date,t.technician_username,x.content_json
+    FROM app_orange_ticket_extras x JOIN orange_oroc_tickets t ON t.id=x.ticket_id WHERE t.technician_username IS NOT NULL`).all<{ ticket_number: string; work_date: string; technician_username: string; content_json: string }>();
+  for (const ticket of extras.results ?? []) {
+    if (!usernames.has(ticket.technician_username)) continue;
+    for (const extra of JSON.parse(ticket.content_json) as Array<{ code: string; quantity: number }>) {
+      const tariff = orangeTariff(extra.code); if (!tariff) continue;
+      entries.push({ username: ticket.technician_username, source: "Orange/OROC", workId: ticket.ticket_number,
+        date: ticket.work_date, code: tariff.code, name: tariff.label, unit: tariff.unit, price: tariff.unitPrice, quantity: extra.quantity });
+    }
   }
   return { users, entries };
 }

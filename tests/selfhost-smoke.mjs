@@ -89,6 +89,13 @@ try {
   const ticket = await fetch(origin + '/api/orange-oroc', { method: 'POST', headers: headers(admin), body: JSON.stringify({ ticketNumber: 'FITT-SMOKE', workDate: '2026-11-09', servicePackageCode: 'SP2 FOA', technicianUsername: 'tech' }) });
   assert.equal(ticket.status, 201, await ticket.text());
   const list = await (await fetch(origin + '/api/orange-oroc', { headers: headers(technician) })).json(); assert.equal(list.tickets[0].ticketNumber, 'FITT-SMOKE');
+  const orangeInput = { id: list.tickets[0].id, ticketNumber: 'FITT-SMOKE', workDate: '2026-11-09', servicePackageCode: 'SP2 FOA', technicianUsername: 'tech' };
+  const editOrange = extras => fetch(origin + '/api/orange-oroc', { method: 'PATCH', headers: headers(admin), body: JSON.stringify({ ...orangeInput, ...extras }) });
+  assert.equal((await editOrange({ extras: [{ code: 'ORANGE-10', quantity: -1 }] })).status, 400);
+  assert.equal((await editOrange({ extras: [{ code: 'ORANGE-10', quantity: 2, unitPrice: 1 }] })).status, 200);
+  assert.equal((await editOrange({})).status, 200);
+  const orangeReload = await (await fetch(origin + '/api/orange-oroc', { headers: headers(technician) })).json();
+  assert.deepEqual(orangeReload.tickets[0].extras, [{ code: 'ORANGE-10', quantity: 2 }]);
   const forbidden = await fetch(origin + '/api/accounts', { method: 'PATCH', headers: { ...headers(admin), Origin: 'https://attacker.test' }, body: JSON.stringify({ username: 'tech', email: 'other@example.com' }) });
   assert.equal(forbidden.status, 403);
   assert.equal((await fetch(origin + '/api/teams')).status, 401);
@@ -129,7 +136,9 @@ try {
   assert.ok(technicianXml.includes('Coordinator saved operation'));
   const summaryXml = strFromU8(reportingFiles['xl/worksheets/sheet1.xml']);
   assert.ok(summaryXml.includes('<v>37</v>'));
-  assert.ok(summaryXml.includes('<v>300</v>'));
+  assert.ok(summaryXml.includes('<v>421</v>'));
+  assert.ok(technicianXml.includes('<v>333</v>'));
+  assert.ok(technicianXml.includes('<v>88</v>'));
   const changeDb = openDatabase(join(root, 'app.sqlite'));
   changeDb.prepare('UPDATE project_estimates SET content_json=? WHERE project_id=?').run(JSON.stringify(manualRows.slice(0, 1)), 'RID1');
   changeDb.close();

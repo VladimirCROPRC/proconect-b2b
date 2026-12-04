@@ -1,5 +1,5 @@
 import { boqCatalog } from "./boq-catalog";
-import { orangeServicePackages } from "./orange-services";
+import { orangeTariffs, orangeServicePackages } from "./orange-services";
 import type { ExcelCell, ExcelSheet } from "./excel-export";
 
 export type ReportingTechnician = { username: string; name: string };
@@ -54,9 +54,9 @@ export function reportingSheets(technicians: ReportingTechnician[], entries: Rep
     ...boqCatalog.filter(item => item.category === "Manoperă").map(item => ({
       source: "Vodafone" as const, code: String(item.row), name: item.name, unit: item.unit, price: item.unitPrice,
     })),
-    ...orangeServicePackages.map(item => ({
-      source: "Orange/OROC" as const, code: item.code, name: item.label, unit: item.unit,
-      price: item.code === "SP2 FOA" ? 300 : null,
+    ...orangeTariffs.map(item => ({
+      source: "Orange/OROC" as const, code: item.code, name: orangeServicePackages.find(service => service.itemNumber === item.itemNumber)?.label ?? item.label, unit: item.unit,
+      price: item.unitPrice,
     })),
   ];
 

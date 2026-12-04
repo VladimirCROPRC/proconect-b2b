@@ -57,6 +57,6 @@ Tichetele alocate apar și în raportul pe tehnician și în exportul Excel,
 filtrate după data execuției introdusă în tichet (`work_date`), inclusiv pentru
 tichete create ulterior. Proiectele folosesc în continuare data creării.
 Raportul afișează numărul tichetului și pachetul de servicii.
-SP2 FOA are tarif de 300 EUR/tichet, inclus în total și în Excel.
+Tarifele EUR sunt cele din Book4.xlsx: SP1 FO 277, SP2 FOA 333, SP3 FOA 351, SP4 FOA 389, SP5 FOU 712, SP6 FOU 779 și SP7 FOU 902. Codurile istorice CR4/CR6/CR7 rămân compatibile cu SP4/SP6/SP7. Inspecția FO și cele 14 lucrări suplimentare se adaugă cu cantități pe tichet. Totalurile sunt incluse în centralizatoarele lunare.
 Celelalte pachete apar «Fără valori», cu celula valorii goală; nu intră în
 avertizarea privind devizele lipsă ale proiectelor.

@@ -10,8 +10,8 @@ valorile Vodafone, Orange/OROC și totalul fiecărui tehnician.
 Sunt preluate numai manoperele selectate din devizele salvate ale instalărilor
 Vodafone și tichetele Orange/OROC alocate tehnicienilor. Prețurile din deviz
 sunt păstrate inclusiv când aceeași manoperă are prețuri diferite între lucrări.
-SP2 FOA are tarif 300 EUR. Celelalte pachete Orange sunt marcate cu tarif lipsă
-și numărate separat în centralizator. Materialele sunt excluse.
+Pachetele Orange și lucrările suplimentare folosesc tarifele EUR din Book4.xlsx.
+Materialele sunt excluse.
 
 Data Vodafone este data ultimei fotografii asociate manoperei, încărcate de
 tehnicianul alocat. O linie adăugată manual în deviz preia data ultimei fotografii

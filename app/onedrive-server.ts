@@ -269,7 +269,7 @@ export async function scheduleReporting(now = Date.now()) {
     "SELECT id,updated_at FROM orange_oroc_tickets ORDER BY id",
   ];
   const results = await Promise.all(queries.map(query => db.prepare(query).all()));
-  const content = JSON.stringify(["monthly-reporting-v1", c.generation, ...results.map(result => result.results)]);
+  const content = JSON.stringify(["monthly-reporting-v2-orange-2026-12-04", c.generation, ...results.map(result => result.results)]);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(content)));
   const signature = Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Bucharest", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
