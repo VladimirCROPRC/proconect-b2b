@@ -25,7 +25,7 @@ export function OneDriveSettings() {
       const data = await readOneDriveResponse<Payload>(response);
       if (data.authorizationUrl) { window.location.assign(data.authorizationUrl); return; }
       setStatus(data as Status);
-      if (actionName === "retry") setProcessing(true);
+      if ((actionName === "retry" || actionName === "reorganize")) setProcessing(true);
       if (actionName === "refresh-reporting") {
         if (!data.reporting) throw new Error("Starea centralizatorului nu este disponibilă.");
         if (data.reporting.error) throw new Error(data.reporting.error);
@@ -109,6 +109,8 @@ export function OneDriveSettings() {
           </div>
           {refreshingReporting && <p role="status">Se actualizează fișierele lunare în OneDrive…</p>}
           <p>{status.synced} elemente sincronizate · {status.pending} în așteptare</p>
+          <div className="drive-config-actions"><button className="secondary-button" disabled={busy || processing || refreshingReporting || status.mode === "google"} onClick={() => void action("reorganize")}>Reorganizează arhiva OneDrive</button></div>
+          <p>Reorganizarea corectează numele dosarelor lucrărilor și mută fotografiile în subdosare pe categorii. Fișierele existente nu sunt șterse.</p>
           <div className="drive-config-actions"><button className="primary-button" disabled={busy || processing || status.mode === "google"} onClick={() => void action("retry")}>Sincronizează / reîncearcă</button>{processing && <button className="secondary-button" onClick={() => setProcessing(false)}>Oprește procesarea din acest ecran</button>}</div>
           <p>{processing ? "Se procesează pe rând. Păstrează acest ecran deschis pentru copierea întregii arhive." : "Fișierele noi intră automat în coadă. Reîncercările se fac la activitate în aplicație sau când pornești sincronizarea aici."}</p>
           {status.errors.map(item => <p role="status" key={`${item.kind}:${item.item_id}`}>{item.item_id}: {item.last_error}</p>)}

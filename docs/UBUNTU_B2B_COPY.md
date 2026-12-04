@@ -244,3 +244,12 @@ Secțiunea Deployment păstrează lucrările separat de Instalări, cu același 
 Deployment folosește catalogul și modelul original `BoQ_ND_FO.xlsx` (Table 1), independent de devizul VBTS din Instalări. Codurile, descrierile și tarifele provin din acest model. Din cele 166 de poziții, 22 au tariful necompletat: sunt afișate ca atare și nu se pot selecta pentru facturare. Un serviciu inclus în altă poziție sau furnizat de beneficiar poate fi marcat „Inclus”, cu justificare.
 
 Bifa „Noapte +25%” aplică formula modelului NIGHT=Yes. Alegerea se aplică tuturor liniilor aceleiași poziții, deoarece modelul are un singur rând pentru fiecare poziție. Exportul agregă cantitățile pe poziție în coloana G, setează NIGHT în H și actualizează totalurile J și G6, păstrând tarifele I, formulele, traducerile și formatul sursei. Serverul recalculează tarifele din catalog, fără a accepta prețuri trimise de browser.
+
+
+### Organizarea arhivei OneDrive
+
+Dosarele lucrărilor folosesc identificatorul curat (`RID1840056`), fără sufixul hash. Fotografiile și documentele sunt grupate în subdosare: `01_Documente proiect`, `02_Pretask_si_EIP`, `03_Client`, `04_Traseu FO`, `05_Suduri FO`, `06_Operatiuni site`, `07_Documente administrative`. Deployment folosește `03_Operatiuni site A`; intervențiile au subdosare Constatare, Execuție și Documentare. Exportul `Date_lucrare.json` rămâne în dosarul lucrării. Numele fișierelor păstrează identificatorul unic pentru fotografii cu același nume original.
+
+După actualizare, administratorul apasă **Reorganizează arhiva OneDrive** în Drive și OneDrive. Acțiunea pune în coadă inclusiv copiile deja sincronizate. Dosarul vechi cu hash este redenumit pe loc, iar fișierele cunoscute aplicației sunt mutate în subdosarele corespunzătoare înainte de actualizarea conținutului. Nu se șterg fișiere sau dosare; fișierele adăugate manual rămân intacte. Dacă există simultan dosarul curat și cel vechi, fișierele cunoscute sunt mutate în cel curat când destinația nu există, iar conținutul suplimentar din dosarul vechi este păstrat. Reorganizarea se poate relua fără multiplicarea copiilor. Urmărește contorul „în așteptare” până ajunge la zero.
+
+Redenumirea și mutarea folosesc Microsoft Graph Update/Move, în același drive: https://learn.microsoft.com/en-us/graph/api/driveitem-move?view=graph-rest-1.0 . Verificările If-Match, când Microsoft furnizează eTag, previn modificarea unei copii schimbate între citire și mutare.

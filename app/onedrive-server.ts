@@ -1,12 +1,12 @@
 import { env } from "cloudflare:workers";
 import { getRawDb } from "../db";
 import { bucket, getFileRow } from "./project-server";
-import { base64url, decode64, fixedOrigin, retryDelay, safeName, usesOneDrive, validMode, type BackupMode } from "./onedrive-core";
+import { base64url, decode64, fixedOrigin, retryDelay, safeName, projectFolderName, oneDriveSectionFolder, usesOneDrive, validMode, type BackupMode } from "./onedrive-core";
 
 type Environment = { PROCONECT_REPORTING_ENABLED?: string; ONEDRIVE_FOLDER_URL?: string; PROCONECT_APP_URL?: string; ONEDRIVE_CLIENT_ID?: string; ONEDRIVE_TENANT_ID?: string; ONEDRIVE_CLIENT_SECRET?: string; ONEDRIVE_ENCRYPTION_KEY?: string };
 type Connection = { mode: BackupMode; generation: string; access_token: string; refresh_token: string; expires_at: number; drive_id: string; root_id: string; root_url: string; account: string; owner_id: string; lease: string; lease_until: number };
 type Job = { id: string; kind: "file" | "project" | "reporting"; item_id: string; revision: number; attempts: number };
-type Item = { id: string; parentReference?: { driveId?: string }; webUrl?: string; folder?: object; driveType?: string; owner?: { user?: { id?: string; displayName?: string; email?: string } } };
+type Item = { id: string; eTag?: string; parentReference?: { driveId?: string }; webUrl?: string; folder?: object; driveType?: string; owner?: { user?: { id?: string; displayName?: string; email?: string } } };
 const encoder = new TextEncoder();
 const settingsId = "onedrive";
 const scope = "offline_access https://graph.microsoft.com/Files.ReadWrite";
@@ -80,6 +80,50 @@ async function folder(token: string, parent: string, name: string) {
   if (!item.id || !item.folder) throw new Error("Destinația OneDrive nu este un dosar.");
   return item;
 }
+async function lookupItem(token: string, parent: string, name: string) {
+  const response = await graph(token, `/me/drive/items/${encodeURIComponent(parent)}:/${encodeURIComponent(name)}`);
+  return response.status === 404 ? null : checked(response);
+}
+async function assertActiveConnection(c: Connection) {
+  const current = await connection();
+  if (!current || current.generation !== c.generation || current.lease !== c.lease || !usesOneDrive(current.mode)) throw new Error("Sincronizarea OneDrive a fost oprită.");
+}
+async function workFolder(token: string, c: Connection, projectId: string) {
+  const name = projectFolderName(projectId);
+  const clean = await lookupItem(token, c.root_id, name);
+  const legacy = await lookupItem(token, c.root_id, await safeName(projectId, projectId));
+  if (clean && !clean.folder || legacy && !legacy.folder) throw new Error("Dosarul lucrării intră în conflict cu un fișier existent.");
+  if (clean) return { destination: clean, legacy };
+  if (legacy) {
+    await assertActiveConnection(c);
+    // Rename the existing folder in place: item IDs, links and contents survive.
+    const renamed = await checked(await graph(token, `/me/drive/items/${encodeURIComponent(legacy.id)}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", ...(legacy.eTag ? { "If-Match": legacy.eTag } : {}) }, body: JSON.stringify({ name }),
+    }));
+    return { destination: { ...legacy, ...renamed }, legacy: null };
+  }
+  await assertActiveConnection(c);
+  return { destination: await folder(token, c.root_id, name), legacy: null };
+}
+async function relocateExistingFile(token: string, c: Connection, destination: Item, parents: Item[], filename: string) {
+  const target = await lookupItem(token, destination.id, filename);
+  if (target) {
+    if (target.folder) throw new Error("Destinația fișierului este un dosar.");
+    return;
+  }
+  for (const parent of parents) {
+    if (parent.id === destination.id) continue;
+    const old = await lookupItem(token, parent.id, filename);
+    if (!old) continue;
+    if (old.folder) throw new Error("Copia veche a fișierului este un dosar.");
+    await assertActiveConnection(c);
+    await checked(await graph(token, `/me/drive/items/${encodeURIComponent(old.id)}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", ...(old.eTag ? { "If-Match": old.eTag } : {}) },
+      body: JSON.stringify({ parentReference: { id: destination.id }, name: filename }),
+    }));
+    return;
+  }
+}
 export async function beginOneDrive(sessionId: string) {
   const c = config();
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -152,6 +196,15 @@ export async function seedOneDrive() {
   await getRawDb().batch([
     getRawDb().prepare("INSERT OR IGNORE INTO onedrive_jobs (id, kind, item_id) SELECT 'file:' || id, 'file', id FROM project_files"),
     getRawDb().prepare("INSERT INTO onedrive_jobs (id, kind, item_id) SELECT 'project:' || id, 'project', id FROM projects WHERE true ON CONFLICT(id) DO UPDATE SET revision = revision + 1, next_at = 0, last_error = ''"),
+  ]);
+}
+export async function reorganizeOneDrive() {
+  const c = await connection();
+  if (!c?.refresh_token || !usesOneDrive(c.mode)) throw new Error("Conectează OneDrive și selectează destinația OneDrive.");
+  // Revisit completed jobs as well: retry alone only revisits unfinished files.
+  await getRawDb().batch([
+    getRawDb().prepare("INSERT INTO onedrive_jobs (id,kind,item_id) SELECT 'file:' || id,'file',id FROM project_files WHERE true ON CONFLICT(id) DO UPDATE SET revision=revision+1,attempts=0,next_at=0,last_error=''"),
+    getRawDb().prepare("INSERT INTO onedrive_jobs (id,kind,item_id) SELECT 'project:' || id,'project',id FROM projects WHERE true ON CONFLICT(id) DO UPDATE SET revision=revision+1,attempts=0,next_at=0,last_error=''"),
   ]);
 }
 export async function retryOneDrive() {
@@ -230,11 +283,12 @@ async function uploadJob(c: Connection, job: Job) {
     }));
     return;
   }
+  let section: string | null = null;
   let projectId = job.item_id, filename: string, body: BodyInit, contentType = "application/json";
   if (job.kind === "file") {
     const file = await getFileRow(job.item_id);
     if (!file) return;
-    projectId = file.project_id;
+    projectId = file.project_id; section = file.section;
     const stored = await bucket().get(file.storage_key);
     if (!stored) throw new Error("Fișierul sursă nu mai este disponibil în stocarea aplicației.");
     filename = await safeName(`${file.section}--${file.original_name}`, file.id);
@@ -248,7 +302,10 @@ async function uploadJob(c: Connection, job: Job) {
     filename = "Date_lucrare.json";
     body = JSON.stringify({ format: "proconect-project-v1", exportedAt: new Date().toISOString(), project, documentation, report, files: files.results }, null, 2);
   }
-  const destination = await folder(token, c.root_id, await safeName(projectId, projectId));
+  await assertActiveConnection(c);
+  const work = await workFolder(token, c, projectId);
+  const destination = section ? await folder(token, work.destination.id, oneDriveSectionFolder(section)) : work.destination;
+  await relocateExistingFile(token, c, destination, [work.destination, ...(work.legacy ? [work.legacy] : [])], filename);
   // Recheck before external write; switching/disconnecting does not resurrect old credentials.
   const current = await connection();
   if (!current || current.generation !== c.generation || current.lease !== c.lease || !usesOneDrive(current.mode)) throw new Error("Sincronizarea OneDrive a fost oprită.");

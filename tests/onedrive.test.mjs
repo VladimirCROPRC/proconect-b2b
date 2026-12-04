@@ -20,11 +20,12 @@ test('OneDrive API restricts actions to an authenticated Admin and matching orig
     disconnectOneDrive: async () => { operations++; },
     drainOneDrive: async () => { operations++; },
     retryOneDrive: async () => { operations++; },
+    reorganizeOneDrive: async () => { operations++; },
     refreshReportingNow: async () => { operations++; },
     setBackupMode: async () => { operations++; },
   };
   const code = (await source('app/api/onedrive/route.ts'))
-    .replace(/^import .*onedrive-server";$/m, 'const { beginOneDrive, disconnectOneDrive, drainOneDrive, oneDriveSameOrigin, oneDriveStatus, refreshReportingNow, retryOneDrive, setBackupMode } = globalThis.__odApi;')
+    .replace(/^import .*onedrive-server";$/m, 'const { beginOneDrive, disconnectOneDrive, drainOneDrive, oneDriveSameOrigin, oneDriveStatus, refreshReportingNow, reorganizeOneDrive, retryOneDrive, setBackupMode } = globalThis.__odApi;')
     .replace(/^import .*server-auth";$/m, 'const { currentSession } = globalThis.__odApi;');
   const api = await import(moduleUrl(code));
   const request = (origin = 'https://example.test', actionName = 'authorize') => new Request('https://example.test/api/onedrive', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: actionName }) });
@@ -34,6 +35,7 @@ test('OneDrive API restricts actions to an authenticated Admin and matching orig
       session = { sessionId: 'session', account: { role, passwordResetRequired: false } };
       assert.equal((await api.POST(request())).status, 403);
       assert.equal((await api.POST(request('https://example.test', 'refresh-reporting'))).status, 403);
+      assert.equal((await api.POST(request('https://example.test', 'reorganize'))).status, 403);
       assert.equal((await api.GET(new Request('https://example.test/api/onedrive'))).status, 403);
     }
     session.account = { role: 'Admin', passwordResetRequired: true };
@@ -48,6 +50,9 @@ test('OneDrive API restricts actions to an authenticated Admin and matching orig
     assert.equal((await api.POST(request('https://evil.test', 'refresh-reporting'))).status, 403);
     assert.equal((await api.POST(request('https://example.test', 'refresh-reporting'))).status, 200);
     assert.equal(operations, 2);
+    assert.equal((await api.POST(request("https://evil.test", "reorganize"))).status, 403);
+    assert.equal((await api.POST(request("https://example.test", "reorganize"))).status, 200);
+    assert.equal(operations, 3);
   } finally { delete globalThis.__odApi; }
 });
 
@@ -94,6 +99,16 @@ test('OneDrive server with isolated SQLite, fake Microsoft responses and fake R2
   const server = await import(moduleUrl(text));
   const originalFetch = globalThis.fetch;
   let uploads = 0, tokenCalls = 0, failUpload = false, driveId = 'drive-1', onUpload;
+  const legacyFilename = await core.safeName('client--photo.jpg', 'f-1');
+  const items = new Map([
+    ['root', { id: 'root', name: 'Root', folder: {} }],
+    ['folder', { id: 'folder', name: 'Proconect B2B', parent: 'root', folder: {} }],
+    ['legacy-project', { id: 'legacy-project', name: await core.safeName('RID-1', 'RID-1'), eTag: 'legacy-etag', parent: 'folder', folder: {} }],
+    ['legacy-photo', { id: 'legacy-photo', name: legacyFilename, eTag: 'photo-etag', parent: 'legacy-project' }],
+    ['user-file', { id: 'user-file', name: 'Personal notes.txt', parent: 'legacy-project' }],
+  ]);
+  let itemCounter = 0;
+  const findItem = (parent, name) => [...items.values()].find(item => item.parent === parent && item.name === name);
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     calls.push(String(url));
@@ -105,13 +120,35 @@ test('OneDrive server with isolated SQLite, fake Microsoft responses and fake R2
     if (String(url).includes('/shares/')) return Response.json({ id: 'folder', folder: {}, parentReference: { driveId }, webUrl: 'https://example.sharepoint.com/folder' });
     assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer fake-access');
     if (String(url).endsWith('/me/drive')) return Response.json({ id: driveId, driveType: 'business', owner: { user: { id: 'owner', displayName: 'Test Microsoft' } } });
+    if (String(url).endsWith('/me/drive/root')) return Response.json(items.get('root'));
+    const path = decodeURIComponent(String(url).split('/v1.0')[1]);
     if (String(url).endsWith('/content')) {
       uploads++;
       if (onUpload) { const callback = onUpload; onUpload = null; await callback(); }
       if (failUpload) return new Response('', { status: 429, headers: { 'Retry-After': '120' } });
-      return Response.json({ id: 'uploaded-file' });
+      const match = path.match(/\/items\/([^/]+):\/(.+):\/content$/);
+      assert.ok(match, path);
+      let item = findItem(match[1], match[2]);
+      if (!item) { item = { id: 'file-' + ++itemCounter, name: match[2], parent: match[1] }; items.set(item.id, item); }
+      return Response.json(item);
     }
-    return Response.json({ id: 'folder', folder: {}, webUrl: 'https://example.sharepoint.com/folder' });
+    if (options.method === 'POST' && path.endsWith('/children')) {
+      const parent = path.match(/\/items\/([^/]+)\/children$/)[1], body = JSON.parse(options.body);
+      if (findItem(parent, body.name)) return new Response('', { status: 409 });
+      const item = { id: 'folder-' + ++itemCounter, name: body.name, parent, folder: {} }; items.set(item.id, item); return Response.json(item);
+    }
+    if (options.method === 'PATCH') {
+      const id = path.match(/\/items\/([^/]+)$/)[1], item = items.get(id), body = JSON.parse(options.body);
+      assert.ok(item, path);
+      if (item.eTag) assert.equal(new Headers(options.headers).get("If-Match"), item.eTag);
+      const parent = body.parentReference?.id ?? item.parent;
+      const collision = findItem(parent, body.name ?? item.name);
+      if (collision && collision.id !== id) return new Response('', { status: 409 });
+      item.name = body.name ?? item.name; item.parent = parent; return Response.json(item);
+    }
+    const lookup = path.match(/\/items\/([^/]+):\/(.+)$/);
+    if (lookup) { const item = findItem(lookup[1], lookup[2]); return item ? Response.json(item) : new Response('', { status: 404 }); }
+    throw new Error('Unexpected fake Graph request: ' + path);
   };
   try {
     await t.test('missing configuration leaves Google unchanged', async () => {
@@ -169,6 +206,36 @@ test('OneDrive server with isolated SQLite, fake Microsoft responses and fake R2
       assert.equal(uploads, 1);
       await server.drainOneDrive();
       assert.equal((await server.oneDriveStatus()).pending, 0);
+    });
+    await t.test('existing hash folder is renamed in place and the existing photo moves into its category', async () => {
+      assert.equal(items.get('legacy-project').name, 'RID-1');
+      const category = findItem('legacy-project', '03_Client');
+      assert.ok(category);
+      assert.equal(items.get('legacy-photo').parent, category.id);
+      assert.equal(items.get('user-file').parent, 'legacy-project');
+      assert.equal([...items.values()].filter(item => item.name === legacyFilename).length, 1);
+      assert.ok(!calls.some(url => url.includes('/items/folder:/RID-1--') && url.endsWith('/content')));
+    });
+    await t.test('reorganization queues completed files and repeated runs do not duplicate photos', async () => {
+      await server.reorganizeOneDrive();
+      assert.equal((await server.oneDriveStatus()).pending, 2);
+      await server.drainOneDrive(); await server.drainOneDrive();
+      assert.equal((await server.oneDriveStatus()).pending, 0);
+      assert.equal([...items.values()].filter(item => item.name === legacyFilename).length, 1);
+      assert.equal(items.get('legacy-photo').id, 'legacy-photo');
+    });
+    await t.test('same original photo names remain distinct and are routed to their own sections', async () => {
+      db.exec("INSERT INTO project_files (id,project_id,section,category,original_name,content_type,storage_key,geolocation,captured_at,uploaded_by) VALUES ('f-2','RID-1','splices','s1:open','photo.jpg','image/jpeg','object-2','44,26',1,'tech')");
+      await server.queueOneDrive('file', 'f-2'); await server.drainOneDrive();
+      const spliceName = await core.safeName('splices--photo.jpg', 'f-2');
+      const spliceFolder = findItem('legacy-project', '05_Suduri FO');
+      assert.ok(spliceFolder); assert.ok(findItem(spliceFolder.id, spliceName));
+      assert.notEqual(spliceName, legacyFilename);
+      assert.equal(items.get('legacy-photo').parent, findItem('legacy-project', '03_Client').id);
+      await server.reorganizeOneDrive();
+      await server.drainOneDrive(); await server.drainOneDrive(); await server.drainOneDrive();
+      assert.equal((await server.oneDriveStatus()).pending, 0);
+      assert.equal([...items.values()].filter(item => item.name === spliceName).length, 1);
     });
     await t.test('report changes enqueue a new revision', async () => {
       await server.queueOneDrive('project', 'RID-1');
@@ -287,4 +354,14 @@ test('OneDrive server with isolated SQLite, fake Microsoft responses and fake R2
       assert.equal(await server.backupMode(), 'google');
     });
   } finally { globalThis.fetch = originalFetch; delete globalThis.__od; db.close(); }
+});
+
+
+test('clean project folder names and all field categories use stable human-readable paths', () => {
+  assert.equal(core.projectFolderName('RID1840056'), 'RID1840056');
+  for (const id of ['../RID1', 'a/b', 'RID1.', '', ' RID1']) assert.throws(() => core.projectFolderName(id));
+  assert.equal(core.oneDriveSectionFolder('client'), '03_Client');
+  assert.equal(core.oneDriveSectionFolder('site-a'), '03_Operatiuni site A');
+  assert.equal(core.oneDriveSectionFolder('splices'), '05_Suduri FO');
+  assert.equal(core.oneDriveSectionFolder('../unknown'), '08_Alte fisiere');
 });
