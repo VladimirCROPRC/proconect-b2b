@@ -28,3 +28,20 @@ export function fixedOrigin(value: string) {
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new Error("PROCONECT_APP_URL trebuie să fie originea HTTPS a aplicației.");
   return url.origin;
 }
+
+export function projectFolderName(id: string) {
+  // Work identifiers are unique in the application. Do not append a hash or
+  // silently sanitize two different identifiers into the same folder name.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) || id.endsWith(".")) throw new Error("Identificator de lucrare invalid pentru OneDrive.");
+  return id;
+}
+export function oneDriveSectionFolder(section: string) {
+  const names: Record<string, string> = {
+    project: "01_Documente proiect", safety: "02_Pretask_si_EIP", client: "03_Client",
+    "site-a": "03_Operatiuni site A", route: "04_Traseu FO", splices: "05_Suduri FO",
+    site: "06_Operatiuni site", documents: "07_Documente administrative",
+    "intervention-assessment": "03_Constatare", "intervention-execution": "04_Executie",
+    "intervention-documentation": "05_Documentare",
+  };
+  return names[section] ?? "08_Alte fisiere";
+}

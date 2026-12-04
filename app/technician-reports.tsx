@@ -45,7 +45,7 @@ export function TechnicianReports({ onEditWork }: { onEditWork: (id: string) => 
   }
 
   return <><section className="technician-reports project-card">
-    <div className="card-heading"><div><h2>Realizări per tehnician</h2><p>Toate statusurile. Perioada: data creării proiectului sau data execuției Orange/OROC. Valori fără TVA. SP2 FOA: 300 EUR/tichet; celelalte pachete sunt fără valori.</p></div></div>
+    <div className="card-heading"><div><h2>Realizări per tehnician</h2><p>Toate statusurile. Perioada: data creării proiectului sau data execuției Orange/OROC. Valori fără TVA. Tarife Orange/OROC în EUR, inclusiv lucrările suplimentare.</p></div></div>
     <form className="technician-report-filters" onSubmit={generate}>
       <label>Tehnician<select aria-label="Tehnician pentru raport" required value={technician} disabled={loading} onChange={event => { setTechnician(event.target.value); setReport(null); }}><option value="">Selectează tehnicianul</option>{technicians.map(tech => <option key={tech.username} value={tech.username}>{tech.name} (@{tech.username})</option>)}</select></label>
       <label>De la<input aria-label="Început perioadă" type="date" required value={from} max={to} disabled={loading} onChange={event => { setFrom(event.target.value); setReport(null); }} /></label>

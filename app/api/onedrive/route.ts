@@ -1,4 +1,4 @@
-import { beginOneDrive, disconnectOneDrive, drainOneDrive, oneDriveSameOrigin, oneDriveStatus, retryOneDrive, setBackupMode } from "../../onedrive-server";
+import { beginOneDrive, disconnectOneDrive, drainOneDrive, oneDriveSameOrigin, oneDriveStatus, refreshReportingNow, reorganizeOneDrive, retryOneDrive, setBackupMode } from "../../onedrive-server";
 import { currentSession } from "../../server-auth";
 export const dynamic = "force-dynamic";
 async function authorized(request: Request) {
@@ -22,7 +22,9 @@ export async function POST(request: Request) {
       case "authorize": return Response.json({ authorizationUrl: await beginOneDrive(auth.session!.sessionId) }, { headers: { "Cache-Control": "no-store" } });
       case "mode": await setBackupMode(body.mode); break;
       case "disconnect": await disconnectOneDrive(); break;
+      case "reorganize": await reorganizeOneDrive(); break;
       case "retry": await retryOneDrive(); break;
+      case "refresh-reporting": await refreshReportingNow(); break;
       case "process": await drainOneDrive(); break;
       default: return Response.json({ error: "Operațiune invalidă." }, { status: 400 });
     }

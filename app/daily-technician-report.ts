@@ -1,10 +1,11 @@
+import { orangeTariff } from "./orange-services";
 import { buildBudgetSuggestions, type BudgetSuggestion } from "./project-budget";
 import type { ProjectFieldDocumentation } from "./field-documentation";
 import { dayStart, localDate } from "./technician-report";
 
 export type DailyProject = { id: string; client: string; assignedUsername?: string; documentation: string | null; estimate: string | null };
 export type DailyPhoto = { projectId: string; section: string; category: string; uploadedBy: string; uploadedAt: number; capturedAt: number };
-export type DailyTicket = { id: string; ticketNumber: string; workDate: string; packageCode: string; technicianUsername: string | null };
+export type DailyTicket = { id: string; ticketNumber: string; workDate: string; packageCode: string; technicianUsername: string | null; extrasJson?: string | null };
 export type DailyLine = { key: string; workId: string; client: string; source: "Teren" | "Orange/OROC"; date: string | null; code: string; name: string; unit: string; quantity: number | null; unitPrice: number | null; total: number | null; note: string };
 export type DailyReport = { technician: { username: string; name: string }; from: string; to: string; days: Array<{ date: string; lines: DailyLine[]; summary: Array<{ code: string; name: string; unit: string; quantity: number; incomplete: number }>; total: number; unpriced: number }>; undated: DailyLine[]; warnings: string[]; total: number };
 
@@ -69,8 +70,13 @@ export function buildDailyReport(input: { technician: DailyReport["technician"];
   }
   for (const ticket of input.tickets) {
     if (ticket.technicianUsername !== input.technician.username || dayStart(ticket.workDate) === null || ticket.workDate < input.from || ticket.workDate > input.to) continue;
-    const price = ticket.packageCode === "SP2 FOA" ? 300 : null;
+    const price = orangeTariff(ticket.packageCode)?.unitPrice ?? null;
     lines.push({ key: `orange:${ticket.id}`, workId: ticket.ticketNumber, client: "Orange/OROC", source: "Orange/OROC", date: ticket.workDate, code: ticket.packageCode, name: ticket.packageCode, unit: "tichet", quantity: 1, unitPrice: price, total: price, note: price === null ? "Tarif neconfigurat" : "Tarif pachet" });
+    for (const extra of (ticket.extrasJson ? JSON.parse(ticket.extrasJson) : []) as Array<{ code: string; quantity: number }>) {
+      const tariff = orangeTariff(extra.code); if (!tariff) continue;
+      lines.push({ key: `orange:${ticket.id}:${extra.code}`, workId: ticket.ticketNumber, client: "Orange/OROC", source: "Orange/OROC", date: ticket.workDate,
+        code: tariff.code, name: tariff.label, unit: tariff.unit, quantity: extra.quantity, unitPrice: tariff.unitPrice, total: extra.quantity * tariff.unitPrice, note: "Lucrare suplimentară" });
+    }
   }
   for (const date of [...new Set(lines.map(line => line.date!))].sort()) {
     const dayLines = lines.filter(line => line.date === date).sort((a, b) => a.source.localeCompare(b.source) || a.workId.localeCompare(b.workId) || a.key.localeCompare(b.key));

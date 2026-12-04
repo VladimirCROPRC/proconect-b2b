@@ -9,10 +9,12 @@ const source = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 const moduleUrl = code => 'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(code, { mode: 'transform', disableExperimentalWarning: true })).toString('base64');
 const catalogUrl = moduleUrl(await source('app/boq-catalog.ts'));
 const budgetUrl = moduleUrl((await source('app/project-budget.ts')).replace('"./boq-catalog"', JSON.stringify(catalogUrl)));
+const orangeUrl = moduleUrl(await source('app/orange-services.ts'));
+const { orangeTariff, orangeTicketTotal } = await import(orangeUrl);
 const valuesUrl = moduleUrl(await source('app/estimate-values.ts'));
 const reportUrl = moduleUrl((await source('app/technician-report.ts')).replace('"./estimate-values"', JSON.stringify(valuesUrl)));
 const dates = await import(reportUrl);
-const dailyUrl = moduleUrl((await source('app/daily-technician-report.ts')).replace('"./project-budget"', JSON.stringify(budgetUrl)).replace('"./technician-report"', JSON.stringify(reportUrl)));
+const dailyUrl = moduleUrl((await source('app/daily-technician-report.ts')).replace('"./orange-services"', JSON.stringify(orangeUrl)).replace('"./project-budget"', JSON.stringify(budgetUrl)).replace('"./technician-report"', JSON.stringify(reportUrl)));
 const { buildDailyReport } = await import(dailyUrl);
 const { dailyReportSheets } = await import(moduleUrl(await source('app/daily-report-workbook.ts')));
 const { createExcelWorkbook } = await import(moduleUrl(await source('app/excel-export.ts')));
@@ -57,9 +59,9 @@ test('field documentation works without a saved estimate, missing quantities rem
 test('Orange daily totals use work dates, configured tariffs and per-package ticket quantities', () => {
   const ticket = (id, packageCode, extras = {}) => ({ id, ticketNumber: id, workDate: '2026-11-09', packageCode, technicianUsername: 'tech', ...extras });
   const report = build({ tickets: [ticket('1', 'SP2 FOA'), ticket('2', 'SP2 FOA'), ticket('3', 'SP1 FO'), ticket('4', 'SP2 FOA', { technicianUsername: 'other' }), ticket('5', 'SP2 FOA', { workDate: '2026-11-11' })] });
-  assert.equal(report.total, 600); assert.equal(report.days[0].unpriced, 1);
+  assert.equal(report.total, 943); assert.equal(report.days[0].unpriced, 0);
   assert.equal(report.days[0].summary.find(item => item.code === 'SP2 FOA').quantity, 2);
-  assert.equal(report.days[0].lines.find(line => line.code === 'SP1 FO').total, null);
+  assert.equal(report.days[0].lines.find(line => line.code === 'SP1 FO').total, 277);
 });
 
 test('daily export groups each work once across days, separates Orange, preserves unknown amounts and excludes undated operations', () => {
@@ -72,9 +74,9 @@ test('daily export groups each work once across days, separates Orange, preserve
   assert.equal(main.rows[0][0], '2026-11-09\n2026-11-10');
   assert.match(main.rows[0][4], /site-patch/); assert.match(main.rows[0][4], /route-0-aerial/);
   assert.doesNotMatch(JSON.stringify(main.rows), /manual-extra|Fără dată|manopere fără dată/);
-  assert.equal(orange.rows.find(row => row[2] === 'FITT')[6], null);
-  assert.deepEqual(main.rows[2][6], { formula: "'Orange OROC'!G7", value: 300 });
-  assert.deepEqual(main.rows[3][6], { formula: 'SUM(G6:G7)', value: 340 });
+  assert.equal(orange.rows.find(row => row[2] === 'FITT')[6], 277);
+  assert.deepEqual(main.rows[2][6], { formula: "'Orange OROC'!G7", value: 610 });
+  assert.deepEqual(main.rows[3][6], { formula: 'SUM(G6:G7)', value: 650 });
   const undated = dailyReportSheets(build({ projects: [project([row('manual-extra')])] }));
   assert.equal(undated[0].dataRowCount, 0);
   assert.equal(undated[0].rows.length, 3);
@@ -92,15 +94,15 @@ ns={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 wb=E.fromstring(z.read('xl/workbook.xml')); assert [s.attrib['name'] for s in wb.find('s:sheets',ns)]==['Raport zilnic','Orange OROC']
 w=E.fromstring(z.read('xl/worksheets/sheet1.xml')); cells={c.attrib['r']:c for c in w.findall('.//s:c',ns)}
 assert cells['G7'].find('s:f',ns).text=="'Orange OROC'!G6"
-assert cells['G8'].find('s:v',ns).text=='320'
+assert cells['G8'].find('s:v',ns).text=='353'
 assert w.find('s:autoFilter',ns).attrib['ref']=='A4:H5'
 try:
  import openpyxl,datetime
  w=openpyxl.load_workbook(io.BytesIO(raw),data_only=True)
  assert w.sheetnames==['Raport zilnic','Orange OROC']
  assert w.worksheets[0]['A5'].value==datetime.datetime(2026,11,9)
- assert w.worksheets[0]['G8'].value==320
- assert w.worksheets[1]['G5'].value==300
+ assert w.worksheets[0]['G8'].value==353
+ assert w.worksheets[1]['G5'].value==333
  f=openpyxl.load_workbook(io.BytesIO(raw),data_only=False)
  assert f.worksheets[0]['G7'].value=="='Orange OROC'!G6"
 except ImportError: pass`], { input: createExcelWorkbook(sheets) });
@@ -122,13 +124,13 @@ test('two-sheet export keeps valid zero totals for empty sides without circular 
 
 test('daily API enforces management access, joins real operations and excludes non-images and foreign photos', async () => {
   const db = new DatabaseSync(':memory:');
-  db.exec("CREATE TABLE app_users(username TEXT,name TEXT,role TEXT); CREATE TABLE projects(id TEXT,client TEXT,technician_username TEXT,technician TEXT); CREATE TABLE project_field_documentation(project_id TEXT,content_json TEXT); CREATE TABLE project_estimates(project_id TEXT,content_json TEXT); CREATE TABLE project_files(project_id TEXT,section TEXT,category TEXT,uploaded_by TEXT,created_at INTEGER,captured_at INTEGER,content_type TEXT); CREATE TABLE orange_oroc_tickets(id TEXT,ticket_number TEXT,work_date TEXT,service_package_code TEXT,technician_username TEXT,technician_name TEXT); INSERT INTO app_users VALUES('tech','Technician','Tehnician'); INSERT INTO projects VALUES('RID','Client','other','Other');");
+  db.exec("CREATE TABLE app_users(username TEXT,name TEXT,role TEXT); CREATE TABLE projects(id TEXT,client TEXT,technician_username TEXT,technician TEXT); CREATE TABLE project_field_documentation(project_id TEXT,content_json TEXT); CREATE TABLE project_estimates(project_id TEXT,content_json TEXT); CREATE TABLE project_files(project_id TEXT,section TEXT,category TEXT,uploaded_by TEXT,created_at INTEGER,captured_at INTEGER,content_type TEXT); CREATE TABLE app_orange_ticket_extras(ticket_id TEXT PRIMARY KEY, content_json TEXT); CREATE TABLE orange_oroc_tickets(id TEXT,ticket_number TEXT,work_date TEXT,service_package_code TEXT,technician_username TEXT,technician_name TEXT); INSERT INTO app_users VALUES('tech','Technician','Tehnician'); INSERT INTO projects VALUES('RID','Client','other','Other');");
   db.prepare('INSERT INTO project_estimates VALUES(?,?)').run('RID', JSON.stringify([row('site-patch')]));
   for (const [user, type, date] of [['tech','image/jpeg','2026-11-09'], ['tech','application/pdf','2026-11-10'], ['admin','image/jpeg','2026-11-10']]) db.prepare('INSERT INTO project_files VALUES(?,?,?,?,?,?,?)').run('RID','site','photo',user,at(date),at(date),type);
   let session = null;
-  globalThis.__dailyApi = { buildDailyReport, reportRange: dates.reportRange, currentSession: async () => session, isManagementRole: account => account.role === 'Admin', getRawDb: () => ({ prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, async all() { return { results: db.prepare(sql).all(...args) }; } }; } }) };
+  globalThis.__dailyApi = { userRoleSql: role => `role='${role}'`, buildDailyReport, reportRange: dates.reportRange, currentSession: async () => session, isManagementRole: account => account.role === 'Admin', getRawDb: () => ({ prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, async all() { return { results: db.prepare(sql).all(...args) }; } }; } }) };
   const code = (await source('app/api/daily-technician-reports/route.ts')).replace(/^import .*;$/gm, '');
-  const { GET } = await import(moduleUrl('const {buildDailyReport,reportRange,currentSession,isManagementRole,getRawDb}=globalThis.__dailyApi;\n' + code));
+  const { GET } = await import(moduleUrl('const {buildDailyReport,reportRange,currentSession,isManagementRole,getRawDb,userRoleSql}=globalThis.__dailyApi;\n' + code));
   const request = (user = 'tech') => new Request(`https://example.test/api/daily-technician-reports?technician=${user}&from=2026-11-09&to=2026-11-10`);
   try {
     assert.equal((await GET(request())).status, 401);
@@ -138,4 +140,11 @@ test('daily API enforces management access, joins real operations and excludes n
     const { report } = await response.json(); assert.equal(report.days.length, 1); assert.equal(report.days[0].date, '2026-11-09'); assert.equal(report.total, 20);
     session.account.passwordResetRequired = true; assert.equal((await GET(request())).status, 401);
   } finally { delete globalThis.__dailyApi; db.close(); }
+});
+
+
+test('daily Orange report includes supplementary quantities at catalog prices', () => {
+  const report = build({ tickets: [{ id: '1', ticketNumber: 'FITT', workDate: '2026-11-09', packageCode: 'SP2 FOA', technicianUsername: 'tech', extrasJson: JSON.stringify([{ code: 'ORANGE-10', quantity: 2 }]) }] });
+  assert.equal(report.total, 421);
+  assert.ok(report.days[0].lines.some(line => line.code === 'ORANGE-10' && line.unitPrice === 44 && line.quantity === 2 && line.total === 88));
 });

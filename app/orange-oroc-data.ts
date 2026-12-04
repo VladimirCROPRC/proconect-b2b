@@ -1,4 +1,4 @@
-import { orangeServicePackages } from "./orange-services";
+import { orangeServicePackages, type OrangeExtra } from "./orange-services";
 import { dayStart } from "./technician-report";
 
 export type OrangeTicket = {
@@ -10,6 +10,7 @@ export type OrangeTicket = {
   technicianName: string;
   createdAt: number;
   updatedAt: number;
+  extras?: OrangeExtra[];
 };
 
 export function validateOrangeTicket(value: unknown) {

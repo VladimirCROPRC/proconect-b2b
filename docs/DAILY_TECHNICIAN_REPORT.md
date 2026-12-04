@@ -35,7 +35,7 @@ nu primesc o dată prin poze vechi. Devizele/documentațiile invalide sunt semna
 Pentru fiecare zi apar cantitățile grupate după manoperă/BoQ/pachet și UM,
 detaliile pe lucrare/tichet, totalul și numărul pozițiilor fără valoare.
 Valorile manoperelor sunt confirmate numai dacă există deviz salvat.
-SP2 FOA are 300 EUR/tichet; celelalte pachete nu au tarif configurat.
+Orange/OROC folosește toate tarifele EUR din Book4.xlsx, inclusiv cantitățile lucrărilor suplimentare.
 Pozițiile incluse în alt pachet au valoare zero, fără dublă facturare.
 Totalurile se adună din valorile rotunjite pe poziție, fără TVA.
 
